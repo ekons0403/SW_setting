@@ -1,3 +1,4 @@
+
 #!/bin/bash
 
 # NVIDIA Driver 지원 버전
@@ -16,7 +17,7 @@ SELECTED_DRIVER_PACKAGE=""
 # Ubuntu 버전 확인
 detect_ubuntu_version() {
     if [ ! -f /etc/os-release ]; then
-        echo "[ERROR] OS 정보를 확인할 수 없습니다."
+        print_message ERROR "OS 정보를 확인할 수 없습니다."
         return 1
     fi
 
@@ -24,7 +25,7 @@ detect_ubuntu_version() {
     source /etc/os-release
 
     if [ "$ID" != "ubuntu" ]; then
-        echo "[ERROR] Ubuntu 환경에서만 사용할 수 있습니다."
+        print_message ERROR "Ubuntu 환경에서만 사용할 수 있습니다."
         return 1
     fi
 
@@ -37,17 +38,17 @@ detect_ubuntu_version() {
 # 환경 확인
 check_nvidia_driver_environment() {
     if ! command -v apt-get >/dev/null 2>&1; then
-        echo "[ERROR] apt-get을 찾을 수 없습니다."
+        print_message ERROR "apt-get을 찾을 수 없습니다."
         return 1
     fi
 
     if ! command -v apt-cache >/dev/null 2>&1; then
-        echo "[ERROR] apt-cache를 찾을 수 없습니다."
+        print_message ERROR "apt-cache를 찾을 수 없습니다."
         return 1
     fi
 
     if ! command -v dpkg-query >/dev/null 2>&1; then
-        echo "[ERROR] dpkg-query를 찾을 수 없습니다."
+        print_message ERROR "dpkg-query를 찾을 수 없습니다."
         return 1
     fi
 
@@ -73,11 +74,13 @@ get_installed_nvidia_driver_packages() {
     dpkg-query -W \
         -f='${db:Status-Abbrev}|${binary:Package}|${Version}\n' \
         'nvidia-driver-[0-9]*' 'nvidia-dkms-[0-9]*' 2>/dev/null |
-        awk -F'|' '$1 ~ /^ii/ &&
+        awk -F'|' '
+            $1 ~ /^ii/ &&
             ($2 ~ /^nvidia-driver-[0-9]+(-open)?(:.*)?$/ ||
              $2 ~ /^nvidia-dkms-[0-9]+(-open)?(:.*)?$/) {
                 print $2 "|" $3
-            }'
+            }
+        '
 }
 
 # 기존 NVIDIA Driver가 있으면 신규 설치 차단
@@ -90,7 +93,9 @@ check_existing_nvidia_driver() {
 
     if [ -n "$INSTALLED_DRIVERS" ]; then
         echo ""
-        echo "[ERROR] 이미 NVIDIA Driver가 설치되어 있습니다."
+
+        print_message ERROR "이미 NVIDIA Driver가 설치되어 있습니다."
+
         echo ""
         echo "[Installed NVIDIA Driver]"
 
@@ -100,8 +105,10 @@ check_existing_nvidia_driver() {
         done <<< "$INSTALLED_DRIVERS"
 
         echo ""
-        echo "[INFO] 기존 드라이버를 먼저 삭제한 후 다른 버전을 설치해주세요."
-        echo "[INFO] NVIDIA Driver 삭제 메뉴를 이용해주세요."
+
+        print_message INFO "기존 드라이버를 먼저 삭제한 후 다른 버전을 설치해주세요."
+        print_message INFO "NVIDIA Driver 삭제 메뉴를 이용해주세요."
+
         return 1
     fi
 
@@ -118,7 +125,7 @@ check_nvidia_driver() {
     if command -v nvidia-smi >/dev/null 2>&1; then
         nvidia-smi
     else
-        echo "[INFO] nvidia-smi를 찾을 수 없습니다."
+        print_message INFO "nvidia-smi를 찾을 수 없습니다."
     fi
 
     echo ""
@@ -135,10 +142,11 @@ check_nvidia_driver() {
 # APT 저장소 업데이트
 update_apt_repository() {
     echo ""
-    echo "[INFO] APT 저장소를 업데이트합니다."
+
+    print_message INFO "APT 저장소를 업데이트합니다."
 
     if ! sudo apt-get update; then
-        echo "[ERROR] APT 저장소 업데이트에 실패했습니다."
+        print_message ERROR "APT 저장소 업데이트에 실패했습니다."
         return 1
     fi
 
@@ -171,7 +179,7 @@ detect_available_nvidia_drivers() {
     done
 
     if [ "${#AVAILABLE_DRIVERS[@]}" -eq 0 ]; then
-        echo "[ERROR] 설치 가능한 NVIDIA Driver가 없습니다."
+        print_message ERROR "설치 가능한 NVIDIA Driver가 없습니다."
         return 1
     fi
 
@@ -205,7 +213,7 @@ install_nvidia_driver() {
     echo "APT Candidate   : ${CANDIDATE}"
     echo ""
 
-    # 다른 버전뿐 아니라 동일 버전 재설치도 기존 설치 상태를 우선 확인합니다.
+    # 설치 직전에도 기존 드라이버 상태 재확인
     if ! check_existing_nvidia_driver; then
         return 1
     fi
@@ -213,32 +221,33 @@ install_nvidia_driver() {
     read -r -p "선택한 NVIDIA Driver를 설치하시겠습니까? (Y/N) : " CONFIRM
 
     if [[ ! "$CONFIRM" =~ ^[Yy]$ ]]; then
-        echo "[INFO] 설치를 취소했습니다."
+        print_message INFO "설치를 취소했습니다."
         return 2
     fi
 
     echo ""
-    echo "[INFO] NVIDIA Driver 설치를 시작합니다."
+    print_message INFO "NVIDIA Driver 설치를 시작합니다."
 
     if ! sudo apt-get install -y "$PACKAGE"; then
-        echo "[ERROR] NVIDIA Driver 설치에 실패했습니다."
+        print_message ERROR "NVIDIA Driver 설치에 실패했습니다."
         return 1
     fi
 
-    # 재부팅 전에는 nvidia-smi가 드라이버와 통신하지 못할 수 있으므로
-    # 실행 여부가 아닌 APT 패키지 설치 상태로 설치 성공을 판정합니다.
+    # 재부팅 전 nvidia-smi가 동작하지 않을 수 있으므로
+    # APT 패키지 설치 상태로 성공 여부 확인
     if is_package_installed "$PACKAGE"; then
         INSTALLED_VERSION=$(dpkg-query -W \
             -f='${Version}' "$PACKAGE" 2>/dev/null)
 
         echo ""
-        echo "[SUCCESS] NVIDIA Driver 설치가 완료되었습니다."
-        echo "[INFO] 설치 버전 : ${INSTALLED_VERSION:-$CANDIDATE}"
-        echo "[INFO] 재부팅 후 드라이버가 적용됩니다."
+        print_message SUCCESS "NVIDIA Driver 설치가 완료되었습니다."
+        print_message INFO "설치 버전 : ${INSTALLED_VERSION:-$CANDIDATE}"
+        print_message INFO "재부팅 후 드라이버가 적용됩니다."
+
         return 0
     fi
 
-    echo "[ERROR] NVIDIA Driver 설치 여부를 확인할 수 없습니다."
+    print_message ERROR "NVIDIA Driver 설치 여부를 확인할 수 없습니다."
     return 1
 }
 
@@ -252,14 +261,13 @@ nvidia_driver_menu() {
         return 1
     fi
 
-    # 이미 NVIDIA Driver가 설치되어 있으면 설치 메뉴 진입을 차단합니다.
-    # 버전 변경은 기존 드라이버 삭제 메뉴를 먼저 이용하도록 합니다.
+    # 기존 NVIDIA Driver가 설치되어 있으면 설치 차단
     if ! check_existing_nvidia_driver; then
         return 1
     fi
 
     if ! sudo -v; then
-        echo "[ERROR] 관리자 권한을 얻지 못했습니다."
+        print_message ERROR "관리자 권한을 얻지 못했습니다."
         return 1
     fi
 
@@ -271,7 +279,7 @@ nvidia_driver_menu() {
         return 1
     fi
 
-    clear
+    clear_screen
 
     echo "========================================"
     echo "       NVIDIA Driver Installation"
@@ -294,10 +302,11 @@ nvidia_driver_menu() {
     echo ""
     echo "0. 설치 취소"
     echo ""
+
     read -r -p "설치할 NVIDIA Driver를 선택하세요 : " INPUT
 
     if [[ "$INPUT" == "0" ]]; then
-        echo "[INFO] 설치를 취소했습니다."
+        print_message INFO "설치를 취소했습니다."
         return 2
     fi
 
@@ -307,12 +316,11 @@ nvidia_driver_menu() {
 
         install_nvidia_driver "$((INPUT - 1))"
         RESULT=$?
+
         return "$RESULT"
     fi
 
-    echo "[ERROR] 올바른 번호를 선택해주세요."
-    echo "[ERROR] nvidia_driver 설치에 실패했습니다."
-    read -r -p "계속하려면 Enter를 누르세요."
+    print_message ERROR "올바른 번호를 선택해주세요."
     return 1
 }
 
@@ -333,7 +341,7 @@ install_software() {
         0)
             DRIVER_PACKAGE="$SELECTED_DRIVER_PACKAGE"
 
-            # 실제 드라이버가 이미 로드되어 있으면 nvidia-smi 버전 사용
+            # 실제 드라이버가 로드되어 있으면 nvidia-smi 버전 사용
             if command -v nvidia-smi >/dev/null 2>&1; then
                 DRIVER_VERSION=$(
                     nvidia-smi --query-gpu=driver_version \
@@ -342,11 +350,11 @@ install_software() {
                 )
             fi
 
-            # 재부팅 전 등 nvidia-smi에서 버전을 얻지 못하면
-            # 설치된 APT 패키지 버전을 사용
+            # nvidia-smi에서 버전을 얻지 못하면 APT 패키지 버전 사용
             if [ -z "$DRIVER_VERSION" ] && [ -n "$DRIVER_PACKAGE" ]; then
                 PACKAGE_VERSION=$(dpkg-query -W \
                     -f='${Version}' "$DRIVER_PACKAGE" 2>/dev/null)
+
                 DRIVER_VERSION="${PACKAGE_VERSION:-설치 완료}"
             fi
 
@@ -355,7 +363,7 @@ install_software() {
             fi
 
             if ! declare -F add_installed_software >/dev/null 2>&1; then
-                echo "[ERROR] add_installed_software 함수를 찾을 수 없습니다."
+                print_message ERROR "add_installed_software 함수를 찾을 수 없습니다."
                 return 1
             fi
 
@@ -368,9 +376,11 @@ install_software() {
 
             return $?
             ;;
+
         2)
             return 2
             ;;
+
         *)
             return 1
             ;;
@@ -386,6 +396,7 @@ get_nvidia_driver_packages() {
 
     while IFS='|' read -r STATUS PACKAGE; do
         [ -z "$PACKAGE" ] && continue
+
         # ii: 설치됨, rc: 패키지는 제거됐지만 설정 파일이 남아 있음
         [[ "$STATUS" =~ ^(ii|rc) ]] || continue
 
@@ -414,6 +425,7 @@ get_nvidia_driver_packages() {
 
             NVIDIA_REMOVE_PACKAGES+=("$PACKAGE")
         fi
+
     done < <(
         dpkg-query -W \
             -f='${db:Status-Abbrev}|${binary:Package}\n' \
@@ -435,7 +447,7 @@ uninstall_software() {
     echo "========================================"
 
     if ! sudo -v; then
-        echo "[ERROR] 관리자 권한을 얻지 못했습니다."
+        print_message ERROR "관리자 권한을 얻지 못했습니다."
         return 1
     fi
 
@@ -444,34 +456,34 @@ uninstall_software() {
 
     if [ "${#NVIDIA_REMOVE_PACKAGES[@]}" -gt 0 ]; then
         echo ""
-        echo "[INFO] 삭제할 NVIDIA Driver 패키지"
+        print_message INFO "삭제할 NVIDIA Driver 패키지"
 
         for PACKAGE in "${NVIDIA_REMOVE_PACKAGES[@]}"; do
             echo "  - ${PACKAGE}"
         done
 
         echo ""
-        echo "[주의] NVIDIA Driver 관련 패키지만 삭제합니다."
-        echo "[주의] CUDA 및 NVIDIA Container Toolkit은 삭제하지 않습니다."
+        print_message WARNING "NVIDIA Driver 관련 패키지만 삭제합니다."
+        print_message WARNING "CUDA 및 NVIDIA Container Toolkit은 삭제하지 않습니다."
         echo ""
 
         read -r -p "NVIDIA Driver를 삭제하시겠습니까? (Y/N) : " CONFIRM
 
         if [[ ! "$CONFIRM" =~ ^[Yy]$ ]]; then
-            echo "[INFO] 삭제를 취소했습니다."
+            print_message INFO "삭제를 취소했습니다."
             return 2
         fi
 
         echo ""
-        echo "[INFO] NVIDIA Driver 패키지를 삭제합니다."
+        print_message INFO "NVIDIA Driver 패키지를 삭제합니다."
 
         if sudo apt-get purge -y "${NVIDIA_REMOVE_PACKAGES[@]}"; then
             echo ""
-            echo "[SUCCESS] NVIDIA Driver 패키지 삭제가 완료되었습니다."
-            echo "[INFO] 재부팅 후 잔여 드라이버 모듈이 정리됩니다."
+            print_message SUCCESS "NVIDIA Driver 패키지 삭제가 완료되었습니다."
+            print_message INFO "재부팅 후 잔여 드라이버 모듈이 정리됩니다."
             return 0
         else
-            echo "[ERROR] NVIDIA Driver 삭제에 실패했습니다."
+            print_message ERROR "NVIDIA Driver 삭제에 실패했습니다."
             return 1
         fi
     fi
@@ -479,12 +491,13 @@ uninstall_software() {
     # APT 패키지가 아닌 NVIDIA 공식 RUN 파일 설치 확인
     if command -v nvidia-uninstall >/dev/null 2>&1; then
         echo ""
-        echo "[INFO] NVIDIA RUN 파일 방식 설치를 확인했습니다."
+        print_message INFO "NVIDIA RUN 파일 방식 설치를 확인했습니다."
         echo ""
+
         read -r -p "NVIDIA Driver를 삭제하시겠습니까? (Y/N) : " CONFIRM
 
         if [[ ! "$CONFIRM" =~ ^[Yy]$ ]]; then
-            echo "[INFO] 삭제를 취소했습니다."
+            print_message INFO "삭제를 취소했습니다."
             return 2
         fi
 
@@ -492,15 +505,15 @@ uninstall_software() {
         RESULT=$?
 
         if [ "$RESULT" -eq 0 ]; then
-            echo "[SUCCESS] NVIDIA Driver 삭제가 완료되었습니다."
+            print_message SUCCESS "NVIDIA Driver 삭제가 완료되었습니다."
             return 0
         fi
 
-        echo "[ERROR] NVIDIA Driver 삭제에 실패했습니다."
+        print_message ERROR "NVIDIA Driver 삭제에 실패했습니다."
         return 1
     fi
 
-    echo "[INFO] 삭제할 NVIDIA Driver 패키지를 찾을 수 없습니다."
+    print_message INFO "삭제할 NVIDIA Driver 패키지를 찾을 수 없습니다."
     return 2
 }
 
@@ -511,13 +524,13 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
 
     case "$RESULT" in
         0)
-            echo "[SUCCESS] NVIDIA Driver 작업이 완료되었습니다."
+            print_message SUCCESS "NVIDIA Driver 작업이 완료되었습니다."
             ;;
         2)
-            echo "[INFO] 작업을 종료했습니다."
+            print_message INFO "작업을 종료했습니다."
             ;;
         *)
-            echo "[ERROR] NVIDIA Driver 작업에 실패했습니다."
+            print_message ERROR "NVIDIA Driver 작업에 실패했습니다."
             ;;
     esac
 fi
