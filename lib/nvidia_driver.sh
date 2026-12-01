@@ -68,6 +68,46 @@ is_package_installed() {
     [[ "${PACKAGE_STATUS:0:2}" == "ii" ]]
 }
 
+# 현재 설치된 NVIDIA Driver 패키지 확인
+get_installed_nvidia_driver_packages() {
+    dpkg-query -W \
+        -f='${db:Status-Abbrev}|${binary:Package}|${Version}\n' \
+        'nvidia-driver-[0-9]*' 'nvidia-dkms-[0-9]*' 2>/dev/null |
+        awk -F'|' '$1 ~ /^ii/ &&
+            ($2 ~ /^nvidia-driver-[0-9]+(-open)?(:.*)?$/ ||
+             $2 ~ /^nvidia-dkms-[0-9]+(-open)?(:.*)?$/) {
+                print $2 "|" $3
+            }'
+}
+
+# 기존 NVIDIA Driver가 있으면 신규 설치 차단
+check_existing_nvidia_driver() {
+    local INSTALLED_DRIVERS=""
+    local PACKAGE=""
+    local VERSION=""
+
+    INSTALLED_DRIVERS=$(get_installed_nvidia_driver_packages)
+
+    if [ -n "$INSTALLED_DRIVERS" ]; then
+        echo ""
+        echo "[ERROR] 이미 NVIDIA Driver가 설치되어 있습니다."
+        echo ""
+        echo "[Installed NVIDIA Driver]"
+
+        while IFS='|' read -r PACKAGE VERSION; do
+            [ -z "$PACKAGE" ] && continue
+            echo "  - ${PACKAGE} (${VERSION})"
+        done <<< "$INSTALLED_DRIVERS"
+
+        echo ""
+        echo "[INFO] 기존 드라이버를 먼저 삭제한 후 다른 버전을 설치해주세요."
+        echo "[INFO] NVIDIA Driver 삭제 메뉴를 이용해주세요."
+        return 1
+    fi
+
+    return 0
+}
+
 # 설치된 NVIDIA Driver 확인
 check_nvidia_driver() {
     echo ""
@@ -165,9 +205,9 @@ install_nvidia_driver() {
     echo "APT Candidate   : ${CANDIDATE}"
     echo ""
 
-    if is_package_installed "$PACKAGE"; then
-        echo "[INFO] 해당 드라이버가 이미 설치되어 있습니다."
-        return 0
+    # 다른 버전뿐 아니라 동일 버전 재설치도 기존 설치 상태를 우선 확인합니다.
+    if ! check_existing_nvidia_driver; then
+        return 1
     fi
 
     read -r -p "선택한 NVIDIA Driver를 설치하시겠습니까? (Y/N) : " CONFIRM
@@ -209,6 +249,12 @@ nvidia_driver_menu() {
     local RESULT=0
 
     if ! check_nvidia_driver_environment; then
+        return 1
+    fi
+
+    # 이미 NVIDIA Driver가 설치되어 있으면 설치 메뉴 진입을 차단합니다.
+    # 버전 변경은 기존 드라이버 삭제 메뉴를 먼저 이용하도록 합니다.
+    if ! check_existing_nvidia_driver; then
         return 1
     fi
 
@@ -340,7 +386,8 @@ get_nvidia_driver_packages() {
 
     while IFS='|' read -r STATUS PACKAGE; do
         [ -z "$PACKAGE" ] && continue
-        [[ "$STATUS" =~ ^ii ]] || continue
+        # ii: 설치됨, rc: 패키지는 제거됐지만 설정 파일이 남아 있음
+        [[ "$STATUS" =~ ^(ii|rc) ]] || continue
 
         # NVIDIA Container Toolkit은 삭제 대상에서 제외
         case "$PACKAGE" in
